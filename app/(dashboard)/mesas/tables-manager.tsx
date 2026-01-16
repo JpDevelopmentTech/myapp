@@ -35,7 +35,11 @@ export default function TablesManager() {
         throw new Error(data.error || 'Error al cargar las mesas')
       }
       
-      setTables(data.tables || [])
+      // Ordenar mesas alfabéticamente
+      const sortedTables = (data.tables || []).sort((a: Table, b: Table) => 
+        a.name.localeCompare(b.name, 'es', { sensitivity: 'base' })
+      )
+      setTables(sortedTables)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error desconocido')
     } finally {
@@ -49,7 +53,7 @@ export default function TablesManager() {
 
     const rate = parseFloat(newHourlyRate)
     if (isNaN(rate) || rate < 0) {
-      setError('El precio por hora debe ser un número válido')
+      setError('El precio por minuto debe ser un número válido')
       return
     }
 
@@ -72,7 +76,11 @@ export default function TablesManager() {
         throw new Error(data.error || 'Error al crear la mesa')
       }
       
-      setTables([data.table, ...tables])
+      // Agregar nueva mesa y reordenar alfabéticamente
+      const updatedTables = [data.table, ...tables].sort((a, b) => 
+        a.name.localeCompare(b.name, 'es', { sensitivity: 'base' })
+      )
+      setTables(updatedTables)
       setNewTableName('')
       setNewHourlyRate('')
     } catch (err) {
@@ -96,7 +104,9 @@ export default function TablesManager() {
         throw new Error(data.error || 'Error al eliminar la mesa')
       }
       
-      setTables(tables.filter(t => t.id !== id))
+      // Mantener orden alfabético después de eliminar
+      const updatedTables = tables.filter(t => t.id !== id)
+      setTables(updatedTables)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error desconocido')
     }
@@ -119,7 +129,7 @@ export default function TablesManager() {
 
     const rate = parseFloat(editingRate)
     if (isNaN(rate) || rate < 0) {
-      setError('El precio por hora debe ser un número válido')
+      setError('El precio por minuto debe ser un número válido')
       return
     }
 
@@ -140,7 +150,10 @@ export default function TablesManager() {
         throw new Error(data.error || 'Error al actualizar la mesa')
       }
       
-      setTables(tables.map(t => t.id === id ? data.table : t))
+      // Actualizar y reordenar alfabéticamente
+      const updatedTables = tables.map(t => t.id === id ? data.table : t)
+        .sort((a, b) => a.name.localeCompare(b.name, 'es', { sensitivity: 'base' }))
+      setTables(updatedTables)
       setEditingId(null)
       setEditingName('')
       setEditingRate('')
@@ -195,7 +208,7 @@ export default function TablesManager() {
             type="number"
             value={newHourlyRate}
             onChange={(e) => setNewHourlyRate(e.target.value)}
-            placeholder="Precio/hora"
+            placeholder="Precio/minuto"
             min="0"
             step="100"
             className="w-full pl-7 pr-4 py-3 bg-background border border-border rounded-xl text-foreground placeholder-muted focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all shadow-sm"
@@ -246,7 +259,7 @@ export default function TablesManager() {
             </div>
             <h3 className="text-lg font-medium text-foreground mb-2">No hay mesas creadas</h3>
             <p className="text-muted text-sm max-w-sm mx-auto">
-              Comienza creando tu primera mesa con su precio por hora
+              Comienza creando tu primera mesa con su precio por minuto
             </p>
           </div>
         ) : (
@@ -323,7 +336,7 @@ export default function TablesManager() {
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                             </svg>
                             <span className="font-medium text-indigo-600 dark:text-indigo-400">
-                              ${table.hourly_rate.toLocaleString()}/hora
+                              ${table.hourly_rate.toLocaleString()}/min
                             </span>
                           </p>
                           <span className="text-muted">•</span>

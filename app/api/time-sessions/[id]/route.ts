@@ -46,27 +46,13 @@ export async function PATCH(
     const durationMs = end.getTime() - startTime.getTime()
     const durationMinutes = Math.floor(durationMs / (1000 * 60))
     
-    // Calcular horas a cobrar según la regla:
-    // - Si tiene 30 minutos o menos, se cobra la hora completa
-    // - Si tiene más de 30 minutos, se cobra la siguiente hora completa
-    const hours = Math.floor(durationMinutes / 60)
-    const remainingMinutes = durationMinutes % 60
-    
-    let hoursToCharge = hours
-    if (remainingMinutes > 30) {
-      hoursToCharge += 1 // Cobra la hora completa si pasa de 30 minutos
-    } else if (remainingMinutes > 0) {
-      hoursToCharge += 0.5 // Cobra media hora si está entre 1 y 30 minutos
-    }
-    
-    // Si no ha pasado ni un minuto, cobra mínimo media hora
-    if (hoursToCharge === 0) {
-      hoursToCharge = 0.5
-    }
+    // Cobrar por minuto directamente
+    // Si no ha pasado ni un minuto, cobra mínimo 1 minuto
+    const minutesToCharge = durationMinutes < 1 ? 1 : durationMinutes
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const hourlyRate = (session.tables as any)?.hourly_rate || 0
-    const totalCost = hoursToCharge * hourlyRate
+    const minuteRate = (session.tables as any)?.hourly_rate || 0 // hourly_rate ahora representa el precio por minuto
+    const totalCost = minutesToCharge * minuteRate
 
     // Actualizar la sesión
     const { data: updatedSession, error: updateError } = await supabase
@@ -107,7 +93,7 @@ export async function PATCH(
         unit_price: totalCost, // El precio unitario es el total calculado
         total_amount: totalCost,
         table_id: updatedSession.table_id,
-        notes: `Duración: ${durationMinutes} min (${hoursToCharge}h × $${hourlyRate.toLocaleString()}/h)`
+        notes: `Duración: ${durationMinutes} min (${minutesToCharge} min × $${minuteRate.toLocaleString()}/min)`
       })
 
     if (expenseError) {
@@ -120,8 +106,8 @@ export async function PATCH(
       session: updatedSession,
       calculation: {
         durationMinutes,
-        hoursToCharge,
-        hourlyRate,
+        minutesToCharge,
+        minuteRate,
         totalCost
       }
     })

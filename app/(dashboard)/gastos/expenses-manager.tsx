@@ -234,6 +234,7 @@ export default function ExpensesManager() {
           {/* Type Filter */}
           <select
             value={typeFilter}
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             onChange={(e) => setTypeFilter(e.target.value as any)}
             className="px-4 py-2.5 bg-background border border-border rounded-lg text-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all"
           >
