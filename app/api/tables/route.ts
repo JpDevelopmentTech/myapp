@@ -15,7 +15,7 @@ export async function GET() {
       .from('tables')
       .select('*')
       .eq('user_id', user.id)
-      .order('created_at', { ascending: false })
+      .order('name', { ascending: true })
 
     if (error) {
       console.error('Error fetching tables:', error)

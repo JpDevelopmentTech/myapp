@@ -32,6 +32,13 @@ interface Consumption {
   }
 }
 
+interface GroupedConsumption {
+  name: string
+  totalQuantity: number
+  totalAmount: number
+  items: Consumption[]
+}
+
 export default function TimeTracker() {
   const [tables, setTables] = useState<Table[]>([])
   const [activeSessions, setActiveSessions] = useState<TimeSession[]>([])
@@ -44,6 +51,10 @@ export default function TimeTracker() {
   const [showConsumptionForm, setShowConsumptionForm] = useState(false)
   const [selectedSessionForConsumption, setSelectedSessionForConsumption] = useState<TimeSession | null>(null)
   const [consumptionsByTable, setConsumptionsByTable] = useState<Record<string, Consumption[]>>({})
+  const [showDetailModal, setShowDetailModal] = useState(false)
+  const [selectedSessionForDetail, setSelectedSessionForDetail] = useState<TimeSession | null>(null)
+  const [editingConsumption, setEditingConsumption] = useState<Consumption | null>(null)
+  const [editFormData, setEditFormData] = useState({ quantity: 0, unit_price: 0 })
   useEffect(() => {
     fetchData()
     const interval = setInterval(() => {
@@ -290,6 +301,104 @@ export default function TimeTracker() {
       .sort((a, b) => a.name.localeCompare(b.name, 'es', { sensitivity: 'base' }))
   }
 
+  const groupConsumptions = (consumptions: Consumption[]): GroupedConsumption[] => {
+    const grouped: Record<string, GroupedConsumption> = {}
+    
+    consumptions.forEach(consumption => {
+      const name = consumption.inventory?.name || consumption.concept || 'Sin nombre'
+      
+      if (!grouped[name]) {
+        grouped[name] = {
+          name,
+          totalQuantity: 0,
+          totalAmount: 0,
+          items: []
+        }
+      }
+      
+      grouped[name].totalQuantity += consumption.quantity
+      grouped[name].totalAmount += consumption.total_amount
+      grouped[name].items.push(consumption)
+    })
+    
+    return Object.values(grouped)
+  }
+
+  const handleViewDetails = (session: TimeSession) => {
+    setSelectedSessionForDetail(session)
+    setShowDetailModal(true)
+  }
+
+  const handleEditConsumption = (consumption: Consumption) => {
+    setEditingConsumption(consumption)
+    setEditFormData({
+      quantity: consumption.quantity,
+      unit_price: consumption.unit_price
+    })
+  }
+
+  const handleSaveEdit = async () => {
+    if (!editingConsumption) return
+
+    // Validaciones
+    if (editFormData.quantity <= 0) {
+      alert('❌ La cantidad debe ser mayor a 0')
+      return
+    }
+
+    if (editFormData.unit_price < 0) {
+      alert('❌ El precio unitario debe ser mayor o igual a 0')
+      return
+    }
+
+    try {
+      console.log('🔄 Updating consumption:', {
+        id: editingConsumption.id,
+        oldQuantity: editingConsumption.quantity,
+        newQuantity: editFormData.quantity,
+        oldPrice: editingConsumption.unit_price,
+        newPrice: editFormData.unit_price
+      })
+      
+      const response = await fetch(`/api/expenses/${editingConsumption.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          quantity: editFormData.quantity,
+          unit_price: editFormData.unit_price
+        })
+      })
+
+      const data = await response.json()
+      console.log('✅ Update response:', response.status, data)
+
+      if (!response.ok) {
+        console.error('❌ Error response:', data)
+        throw new Error(data.error || 'Error al actualizar')
+      }
+
+      // Limpiar estado de edición
+      setEditingConsumption(null)
+      setEditFormData({ quantity: 0, unit_price: 0 })
+      
+      // Recargar datos
+      console.log('🔄 Reloading data...')
+      await fetchData()
+      console.log('✅ Data reloaded')
+      
+      // Mostrar mensaje de éxito
+      alert('✅ Consumo actualizado exitosamente')
+    } catch (err) {
+      console.error('❌ Error updating consumption:', err)
+      alert('❌ ' + (err instanceof Error ? err.message : 'Error al actualizar consumo'))
+    }
+  }
+
+  const handleCancelEdit = () => {
+    setEditingConsumption(null)
+    setEditFormData({ quantity: 0, unit_price: 0 })
+  }
+
   if (isLoading && tables.length === 0) {
     return (
       <div className="flex items-center justify-center py-16">
@@ -460,43 +569,98 @@ export default function TimeTracker() {
             <p className="text-muted">No hay sesiones activas</p>
           </div>
         ) : (
-          <div className="grid gap-4">
-            {activeSessions.map((session) => (
-              <div
-                key={session.id}
-                className="bg-gradient-to-r from-indigo-50 to-purple-50 dark:from-indigo-950/30 dark:to-purple-950/30 border border-indigo-200 dark:border-indigo-800 rounded-xl p-6"
-              >
-                <div className="flex items-start justify-between">
-                  <div className="flex items-start gap-4 flex-1">
-                    <div className="w-14 h-14 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center shadow-lg shadow-indigo-500/30">
-                      <svg className="w-7 h-7 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {activeSessions.map((session) => {
+              const groupedConsumptions = consumptionsByTable[session.table_id] 
+                ? groupConsumptions(consumptionsByTable[session.table_id])
+                : []
+              const totalConsumptions = consumptionsByTable[session.table_id]?.reduce((sum, c) => sum + c.total_amount, 0) || 0
+
+              return (
+                <div
+                  key={session.id}
+                  className="bg-gradient-to-br from-indigo-50 to-purple-50 dark:from-indigo-950/30 dark:to-purple-950/30 border border-indigo-200 dark:border-indigo-800 rounded-xl p-5 flex flex-col"
+                >
+                  {/* Header */}
+                  <div className="flex items-start gap-3 mb-4">
+                    <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center shadow-lg shadow-indigo-500/30 flex-shrink-0">
+                      <svg className="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
                       </svg>
                     </div>
-                    <div className="flex-1">
-                      <h3 className="text-lg font-semibold text-foreground mb-1">{session.tables.name}</h3>
-                      <div className="space-y-1 text-sm">
-                        <p className="text-muted">
-                          Precio por minuto: <span className="font-medium text-foreground">${session.tables.hourly_rate.toLocaleString()}</span>
-                        </p>
-                        <p className="text-muted">
-                          Inicio: <span className="font-medium text-foreground">
-                            {new Date(session.start_time).toLocaleTimeString('es-ES')}
-                          </span>
-                        </p>
-                      </div>
-                      <div className="mt-3 inline-flex items-center gap-2 bg-white dark:bg-slate-900 px-4 py-2 rounded-lg">
-                        <span className="w-2 h-2 bg-red-500 rounded-full animate-pulse" />
-                        <span className="text-2xl font-mono font-bold text-foreground">
-                          {formatElapsedTime(elapsedTimes[session.id] || 0)}
-                        </span>
-                      </div>
+                    <div className="flex-1 min-w-0">
+                      <h3 className="text-lg font-semibold text-foreground mb-1 truncate">{session.tables.name}</h3>
+                      <p className="text-xs text-muted">
+                        ${session.tables.hourly_rate.toLocaleString()}/min
+                      </p>
                     </div>
                   </div>
-                  <div className="flex gap-2">
+
+                  {/* Timer */}
+                  <div className="mb-4 bg-white dark:bg-slate-900 px-4 py-3 rounded-lg">
+                    <div className="flex items-center justify-center gap-2">
+                      <span className="w-2 h-2 bg-red-500 rounded-full animate-pulse" />
+                      <span className="text-2xl font-mono font-bold text-foreground">
+                        {formatElapsedTime(elapsedTimes[session.id] || 0)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Consumos agrupados */}
+                  {groupedConsumptions.length > 0 && (
+                    <div className="mb-4 flex-1">
+                      <div className="flex items-center justify-between mb-2">
+                        <h4 className="text-sm font-semibold text-foreground flex items-center gap-1">
+                          <svg className="w-4 h-4 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+                          </svg>
+                          Consumos
+                        </h4>
+                        <button
+                          onClick={() => handleViewDetails(session)}
+                          className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"
+                        >
+                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                          </svg>
+                          Ver detalle
+                        </button>
+                      </div>
+                      <div className="space-y-1.5 max-h-32 overflow-y-auto">
+                        {groupedConsumptions.map((group, idx) => (
+                          <div
+                            key={idx}
+                            className="flex items-center justify-between p-2 bg-white dark:bg-slate-900 rounded-lg text-sm"
+                          >
+                            <div className="flex items-center gap-2 flex-1 min-w-0">
+                              <span className="font-medium text-emerald-600 dark:text-emerald-400 text-lg">
+                                {group.totalQuantity}
+                              </span>
+                              <span className="text-foreground truncate">{group.name}</span>
+                            </div>
+                            <span className="font-semibold text-emerald-600 dark:text-emerald-400 ml-2">
+                              ${group.totalAmount.toLocaleString()}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="mt-2 pt-2 border-t border-indigo-200 dark:border-indigo-800">
+                        <div className="flex justify-between text-sm">
+                          <span className="font-semibold text-foreground">Total consumos:</span>
+                          <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                            ${totalConsumptions.toLocaleString()}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Actions */}
+                  <div className="flex flex-col gap-2 mt-auto">
                     <button
                       onClick={() => handleAddConsumption(session)}
-                      className="px-5 py-2.5 bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-600 hover:to-emerald-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg shadow-emerald-500/30 hover:shadow-xl hover:shadow-emerald-500/40 flex items-center gap-2 whitespace-nowrap"
+                      className="w-full px-4 py-2.5 bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-600 hover:to-emerald-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg shadow-emerald-500/30 hover:shadow-xl hover:shadow-emerald-500/40 flex items-center justify-center gap-2"
                     >
                       <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
@@ -505,7 +669,7 @@ export default function TimeTracker() {
                     </button>
                     <button
                       onClick={() => handleStopClick(session)}
-                      className="px-5 py-2.5 bg-gradient-to-r from-red-500 to-red-600 hover:from-red-600 hover:to-red-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg shadow-red-500/30 hover:shadow-xl hover:shadow-red-500/40 flex items-center gap-2"
+                      className="w-full px-4 py-2.5 bg-gradient-to-r from-red-500 to-red-600 hover:from-red-600 hover:to-red-700 text-white font-medium rounded-xl transition-all duration-200 shadow-lg shadow-red-500/30 hover:shadow-xl hover:shadow-red-500/40 flex items-center justify-center gap-2"
                     >
                       <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
                         <rect x="6" y="6" width="12" height="12" rx="1" />
@@ -514,57 +678,8 @@ export default function TimeTracker() {
                     </button>
                   </div>
                 </div>
-
-                {/* Consumos de la mesa */}
-                {consumptionsByTable[session.table_id] && consumptionsByTable[session.table_id].length > 0 && (
-                  <div className="mt-4 pt-4 border-t border-indigo-200 dark:border-indigo-800">
-                    <div className="flex items-center justify-between mb-3">
-                      <h4 className="text-sm font-semibold text-foreground flex items-center gap-2">
-                        <svg className="w-4 h-4 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" />
-                        </svg>
-                        Consumos ({consumptionsByTable[session.table_id].length})
-                      </h4>
-                      <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
-                        Total: ${consumptionsByTable[session.table_id].reduce((sum, c) => sum + c.total_amount, 0).toLocaleString()}
-                      </span>
-                    </div>
-                    <div className="space-y-2 max-h-48 overflow-y-auto">
-                      {consumptionsByTable[session.table_id].map((consumption) => (
-                        <div
-                          key={consumption.id}
-                          className="flex items-center justify-between p-3 bg-white dark:bg-slate-900 rounded-lg text-sm"
-                        >
-                          <div className="flex items-center gap-3 flex-1">
-                            <div className="w-8 h-8 rounded-lg bg-emerald-100 dark:bg-emerald-950/30 flex items-center justify-center flex-shrink-0">
-                              <svg className="w-4 h-4 text-emerald-600 dark:text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                              </svg>
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <p className="font-medium text-foreground truncate">
-                                {consumption.inventory?.name || consumption.concept}
-                              </p>
-                              <p className="text-xs text-muted">
-                                {consumption.quantity} × ${consumption.unit_price.toLocaleString()}
-                              </p>
-                            </div>
-                          </div>
-                          <div className="text-right ml-3">
-                            <p className="font-semibold text-emerald-600 dark:text-emerald-400">
-                              ${consumption.total_amount.toLocaleString()}
-                            </p>
-                            <p className="text-xs text-muted">
-                              {new Date(consumption.created_at).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}
-                            </p>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            ))}
+              )
+            })}
           </div>
         )}
       </div>
@@ -664,6 +779,171 @@ export default function TimeTracker() {
                 </div>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* Detail Modal */}
+      {showDetailModal && selectedSessionForDetail && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fade-in">
+          <div className="bg-card-bg border border-border rounded-2xl shadow-2xl max-w-3xl w-full max-h-[90vh] overflow-hidden animate-scale-in">
+            {/* Header */}
+            <div className="flex items-center justify-between p-6 border-b border-border bg-gradient-to-r from-indigo-50 to-purple-50 dark:from-indigo-950/30 dark:to-purple-950/30">
+              <div>
+                <h2 className="text-2xl font-bold text-foreground flex items-center gap-2">
+                  <svg className="w-6 h-6 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+                  </svg>
+                  Detalle de consumos
+                </h2>
+                <p className="text-sm text-muted mt-1">
+                  Mesa: <span className="font-semibold text-foreground">{selectedSessionForDetail.tables.name}</span>
+                </p>
+              </div>
+              <button
+                onClick={() => setShowDetailModal(false)}
+                className="p-2 text-muted hover:text-foreground hover:bg-white dark:hover:bg-slate-800 rounded-lg transition-colors"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+
+            {/* Content */}
+            <div className="p-6 overflow-y-auto max-h-[calc(90vh-180px)]">
+              {consumptionsByTable[selectedSessionForDetail.table_id] && consumptionsByTable[selectedSessionForDetail.table_id].length > 0 ? (
+                <div className="space-y-3">
+                  {consumptionsByTable[selectedSessionForDetail.table_id].map((consumption) => (
+                    <div
+                      key={consumption.id}
+                      className="flex items-start justify-between p-4 bg-background border border-border rounded-xl hover:border-indigo-200 dark:hover:border-indigo-800 transition-colors"
+                    >
+                      {editingConsumption?.id === consumption.id ? (
+                        // Edit mode
+                        <div className="flex-1 space-y-3">
+                          <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-lg bg-emerald-100 dark:bg-emerald-950/30 flex items-center justify-center flex-shrink-0">
+                              <svg className="w-5 h-5 text-emerald-600 dark:text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                              </svg>
+                            </div>
+                            <div className="flex-1">
+                              <p className="font-medium text-foreground">
+                                {consumption.inventory?.name || consumption.concept}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 gap-3 ml-13">
+                            <div>
+                              <label className="block text-xs font-medium text-muted mb-1">Cantidad</label>
+                              <input
+                                type="number"
+                                min="1"
+                                value={editFormData.quantity}
+                                onChange={(e) => {
+                                  const val = parseInt(e.target.value)
+                                  setEditFormData(prev => ({ ...prev, quantity: isNaN(val) ? 1 : val }))
+                                }}
+                                className="w-full px-3 py-2 bg-background border border-border rounded-lg text-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-medium text-muted mb-1">Precio unitario</label>
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                value={editFormData.unit_price}
+                                onChange={(e) => {
+                                  const val = parseFloat(e.target.value)
+                                  setEditFormData(prev => ({ ...prev, unit_price: isNaN(val) ? 0 : val }))
+                                }}
+                                className="w-full px-3 py-2 bg-background border border-border rounded-lg text-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                              />
+                            </div>
+                          </div>
+                          <div className="flex items-center justify-between ml-13">
+                            <p className="text-sm text-muted">
+                              Total: <span className="font-bold text-foreground">${(editFormData.quantity * editFormData.unit_price).toLocaleString()}</span>
+                            </p>
+                            <div className="flex gap-2">
+                              <button
+                                onClick={handleCancelEdit}
+                                className="px-3 py-1.5 bg-background hover:bg-gray-100 dark:hover:bg-slate-800 border border-border text-foreground text-sm font-medium rounded-lg transition-all"
+                              >
+                                Cancelar
+                              </button>
+                              <button
+                                onClick={handleSaveEdit}
+                                className="px-3 py-1.5 bg-gradient-to-r from-indigo-500 to-indigo-600 hover:from-indigo-600 hover:to-indigo-700 text-white text-sm font-medium rounded-lg transition-all"
+                              >
+                                Guardar
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        // View mode
+                        <>
+                          <div className="flex items-start gap-3 flex-1">
+                            <div className="w-10 h-10 rounded-lg bg-emerald-100 dark:bg-emerald-950/30 flex items-center justify-center flex-shrink-0">
+                              <svg className="w-5 h-5 text-emerald-600 dark:text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                              </svg>
+                            </div>
+                            <div className="flex-1">
+                              <p className="font-medium text-foreground">
+                                {consumption.inventory?.name || consumption.concept}
+                              </p>
+                              <p className="text-sm text-muted mt-1">
+                                {consumption.quantity} × ${consumption.unit_price.toLocaleString()}
+                              </p>
+                              <p className="text-xs text-muted mt-1">
+                                {new Date(consumption.created_at).toLocaleString('es-ES')}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <div className="text-right">
+                              <p className="text-lg font-bold text-emerald-600 dark:text-emerald-400">
+                                ${consumption.total_amount.toLocaleString()}
+                              </p>
+                            </div>
+                            <button
+                              onClick={() => handleEditConsumption(consumption)}
+                              className="p-2 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 rounded-lg transition-all"
+                              title="Editar consumo"
+                            >
+                              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                              </svg>
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  ))}
+                  <div className="mt-4 pt-4 border-t border-border">
+                    <div className="flex justify-between items-center text-lg">
+                      <span className="font-semibold text-foreground">Total de consumos:</span>
+                      <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                        ${consumptionsByTable[selectedSessionForDetail.table_id].reduce((sum, c) => sum + c.total_amount, 0).toLocaleString()}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="text-center py-12">
+                  <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-gray-50 dark:bg-slate-800 mb-4">
+                    <svg className="w-8 h-8 text-muted" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+                    </svg>
+                  </div>
+                  <p className="text-muted">No hay consumos registrados</p>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
